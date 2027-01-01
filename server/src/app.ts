@@ -1,5 +1,7 @@
 import cookieParser from 'cookie-parser';
 import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
 import helmet from 'helmet';
 import { checkOrigin } from './middleware/auth.js';
 import { errorHandler } from './middleware/errors.js';
@@ -25,6 +27,15 @@ export function createApp() {
   app.use('/api/documents', documentsRouter);
   app.use('/api/options', optionsRouter);
   app.use('/api', usersRouter);
+
+  // Serve the built React app (copied to ./public by the Dockerfile).
+  const publicDir = path.resolve('public');
+  if (fs.existsSync(publicDir)) {
+    app.use(express.static(publicDir));
+    app.get(/^(?!\/api(\/|$)).*/, (_req, res) => {
+      res.sendFile(path.join(publicDir, 'index.html'));
+    });
+  }
 
   app.use(errorHandler);
   return app;

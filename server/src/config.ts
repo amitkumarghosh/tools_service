@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 
 export interface AppConfig {
@@ -28,7 +29,7 @@ export function loadConfig(): AppConfig {
     dbPassword: process.env.DB_PASSWORD || '',
     dbName: process.env.DB_NAME || '',
     dbSslCa: process.env.DB_SSL_CA ? fs.readFileSync(process.env.DB_SSL_CA, 'utf8') : undefined,
-    jwtSecret: process.env.JWT_SECRET || 'dev-insecure-secret-change-me',
+    jwtSecret: process.env.JWT_SECRET || crypto.randomBytes(48).toString('hex'),
     awsRegion: process.env.AWS_REGION || 'ap-south-1',
     s3Bucket: process.env.S3_BUCKET || '',
     awsAccessKeyId: process.env.AWS_ACCESS_KEY_ID || undefined,

@@ -3,6 +3,8 @@ import { config } from './config.js';
 
 const app = createApp();
 
-app.listen(config.port, '127.0.0.1', () => {
-  console.log(`Service Manager API listening on http://127.0.0.1:${config.port}`);
+const host = process.env.HOST || '127.0.0.1';
+
+app.listen(config.port, host, () => {
+  console.log(`Service Manager API listening on http://${host}:${config.port}`);
 });
