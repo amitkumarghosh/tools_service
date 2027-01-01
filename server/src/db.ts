@@ -14,6 +14,7 @@ export const pool = mysql.createPool({
   dateStrings: true,
   decimalNumbers: true,
   ssl: config.dbSslCa ? { ca: config.dbSslCa } : isLocal ? undefined : {},
+  allowPublicKeyRetrieval: isLocal,
 });
 
 pool.on('connection', (conn) => {
