@@ -1,0 +1,16 @@
+services:
+  app:
+    build: .
+    image: service-manager:latest
+    restart: unless-stopped
+    env_file: /etc/tools_service/.env
+    environment:
+      TZ: Asia/Kolkata
+      PORT: "4000"
+    ports:
+      - "127.0.0.1:4000:4000"   # reachable only through Apache
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6

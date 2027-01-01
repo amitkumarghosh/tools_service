@@ -24,24 +24,6 @@ jobs:
           fi
           docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest git /repo --redact
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-
-      - name: Install, test and build
-        run: |
-          for app in client server; do
-            npm ci --prefix "$app"
-            npm test --prefix "$app" --if-present
-            npm run build --prefix "$app"
-          done
-
-      - name: Package release
-        run: |
-          mkdir -p release/client release/server
-          cp -r client/dist release/client/
-          cp -r server/dist server/package.json server/package-lock.json release/server/
-
       - name: Set up SSH
         env:
           SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
@@ -52,31 +34,24 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/id_ed25519
 
-      - name: Upload and switch over
+      - name: Copy code and restart containers
         env:
           HOST: ${{ secrets.VPS_HOST }}
           PORT: ${{ secrets.VPS_PORT }}
           DEPLOY_USER: ${{ secrets.VPS_USER }}
         run: |
-          APP=/opt/service-manager
-          REL="$APP/releases/$GITHUB_SHA"
-          ssh -p "$PORT" "$DEPLOY_USER@$HOST" "mkdir -p '$REL'"
-          rsync -az --delete -e "ssh -p $PORT" release/ "$DEPLOY_USER@$HOST:$REL/"
-          ssh -p "$PORT" "$DEPLOY_USER@$HOST" "bash -s -- '$APP' '$REL'" <<'REMOTE'
-            set -euo pipefail
-            APP=$1
-            REL=$2
-            PREV=$(readlink -f "$APP/current" || true)
-            npm ci --omit=dev --prefix "$REL/server"
-            switch() {
-              ln -sfn "$1" "$APP/current"
-              pm2 startOrRestart "$APP/shared/ecosystem.config.js" --update-env
-            }
-            switch "$REL"
-            if ! curl -fsS --retry 10 --retry-delay 2 --retry-all-errors http://127.0.0.1:4000/api/health; then
-              echo "Health check failed, rolling back" >&2
-              if [ -d "$PREV" ]; then switch "$PREV"; fi
-              exit 1
+          APP=/var/www/tools_service
+          rsync -az --delete --exclude .git --exclude '.env*' -e "ssh -p $PORT" ./ "$DEPLOY_USER@$HOST:$APP/"
+          ssh -p "$PORT" "$DEPLOY_USER@$HOST" "bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /var/www/tools_service
+          docker tag service-manager:latest service-manager:previous 2>/dev/null || true
+          if ! docker compose up -d --build --wait --wait-timeout 120; then
+            echo "Deploy failed, restoring the previous version" >&2
+            if docker image inspect service-manager:previous >/dev/null 2>&1; then
+              docker tag service-manager:previous service-manager:latest
+              docker compose up -d --no-build --wait
             fi
-            pm2 save
+            exit 1
+          fi
           REMOTE
