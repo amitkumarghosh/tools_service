@@ -1,0 +1,82 @@
+name: Deploy
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Block committed secrets and databases
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.)|\.(db|sqlite3?|pem|key)$' | grep -vE '\.env\.example$'; then
+            echo "Forbidden file is tracked by Git" >&2
+            exit 1
+          fi
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest git /repo --redact
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - name: Install, test and build
+        run: |
+          for app in client server; do
+            npm ci --prefix "$app"
+            npm test --prefix "$app" --if-present
+            npm run build --prefix "$app"
+          done
+
+      - name: Package release
+        run: |
+          mkdir -p release/client release/server
+          cp -r client/dist release/client/
+          cp -r server/dist server/package.json server/package-lock.json release/server/
+
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519
+
+      - name: Upload and switch over
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+          PORT: ${{ secrets.VPS_PORT }}
+          DEPLOY_USER: ${{ secrets.VPS_USER }}
+        run: |
+          APP=/opt/service-manager
+          REL="$APP/releases/$GITHUB_SHA"
+          ssh -p "$PORT" "$DEPLOY_USER@$HOST" "mkdir -p '$REL'"
+          rsync -az --delete -e "ssh -p $PORT" release/ "$DEPLOY_USER@$HOST:$REL/"
+          ssh -p "$PORT" "$DEPLOY_USER@$HOST" "bash -s -- '$APP' '$REL'" <<'REMOTE'
+            set -euo pipefail
+            APP=$1
+            REL=$2
+            PREV=$(readlink -f "$APP/current" || true)
+            npm ci --omit=dev --prefix "$REL/server"
+            switch() {
+              ln -sfn "$1" "$APP/current"
+              pm2 startOrRestart "$APP/shared/ecosystem.config.js" --update-env
+            }
+            switch "$REL"
+            if ! curl -fsS --retry 10 --retry-delay 2 --retry-all-errors http://127.0.0.1:4000/api/health; then
+              echo "Health check failed, rolling back" >&2
+              if [ -d "$PREV" ]; then switch "$PREV"; fi
+              exit 1
+            fi
+            pm2 save
+          REMOTE
