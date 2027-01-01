@@ -3,13 +3,12 @@ services:
     build: .
     image: service-manager:latest
     restart: unless-stopped
+    network_mode: host          # lets the app reach MySQL on 127.0.0.1
     env_file: /etc/tools_service/.env
     environment:
       TZ: Asia/Kolkata
       PORT: "4000"
-      HOST: "0.0.0.0"
-    ports:
-      - "127.0.0.1:4000:4000"   # reachable only through Apache
+      HOST: "127.0.0.1"         # reachable only through Apache
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 10s
